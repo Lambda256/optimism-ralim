@@ -420,6 +420,21 @@ pub async fn launch_node(
         "--engine.num-state-masking-blocks must be 0 on op-reth: state masking is not supported"
     );
 
+    // ralim: install the global P2P download rate limiter before the node builds
+    // its pipeline — that is where the throttled header/body downloaders are
+    // created, and the limiter has to be in place by then.
+    if let Some(bytes_per_sec) =
+        node.args.download_rate_limit_bytes_per_sec.filter(|rate| *rate > 0)
+    {
+        let limiter = ralim_p2p_ratelimit::init_global(bytes_per_sec);
+        info!(
+            target: "reth::cli",
+            rate_mbps = limiter.megabytes_per_sec(),
+            burst_bytes = limiter.capacity_bytes(),
+            "P2P block download rate limit enabled",
+        );
+    }
+
     let builder = if node.args.proofs_history {
         // Defaults to `<reth-data-dir>/historical-proofs` when not supplied — see
         // [`ProofsHistoryStorageArgs::resolve_storage_path`].
