@@ -6,7 +6,7 @@
 # `-static` glibc op-reth would either fail or silently lose DNS, which a node
 # needs for its dnsdisc bootnodes. The musl target has `crt-static` on by default
 # and a self-contained resolver, so the result genuinely has no PT_INTERP: one
-# file, `ldd` says "not a dynamic executable", and it does not care that the
+# file, `ldd` says "statically linked" (it is static-pie), and it does not care that the
 # Rocky host ships glibc 2.34.
 #
 # Why the build host is glibc and only the *output* is musl: op-reth's C
@@ -342,7 +342,7 @@ elif command -v shasum >/dev/null 2>&1; then
 	shasum -a 256 "$OUT_DIR/$OUT_NAME"
 fi
 echo
-echo "On the Rocky host: \`ldd $OUT_NAME\` should say \"not a dynamic executable\"."
+echo "On the Rocky host: \`ldd $OUT_NAME\` should say \"statically linked\" (static-pie)."
 if [ "$PROFILE" = "release" ]; then
 	echo "For the profile upstream ships its images with, rerun with --profile maxperf."
 fi

@@ -1,8 +1,8 @@
 # Static `op-reth` builds
 
 [`build-static-opreth.sh`](build-static-opreth.sh) produces a single `op-reth`
-file with no dynamic dependencies at all — `ldd` reports `not a dynamic
-executable` — so it can be dropped onto a Rocky Linux host and run without
+file with no dynamic dependencies at all — `ldd` reports `statically linked` —
+so it can be dropped onto a Rocky Linux host and run without
 matching that host's glibc, and without a container runtime.
 
 ```bash
@@ -163,9 +163,15 @@ size takes hours; the script warns when it detects that.
 ## Running the result on Rocky
 
 ```bash
-ldd ./op-reth-x86_64-unknown-linux-musl     # not a dynamic executable
+ldd ./op-reth-x86_64-unknown-linux-musl     # statically linked
+file ./op-reth-x86_64-unknown-linux-musl    # ... static-pie linked ...
 ./op-reth-x86_64-unknown-linux-musl --version
 ```
+
+The musl target links as *static-pie*: an `ET_DYN` executable that relocates
+itself, with no `PT_INTERP` and no `NEEDED` entries. glibc's `ldd` reports that
+as `statically linked`; `not a dynamic executable` is what it says for a
+non-PIE static binary. Either answer means no shared libraries are loaded.
 
 Two things differ from the container image you were using:
 
