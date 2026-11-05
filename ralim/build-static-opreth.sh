@@ -72,7 +72,8 @@ Options:
   --jobs N         cargo build jobs (default: container default)
   --git-version V  version reported by `op-reth --version` and in the p2p
                    client id (default: the op-reth/v* tag at HEAD, else the
-                   nearest op-reth/v* tag below it, i.e. the base tag)
+                   nearest op-reth/v* tag below it, i.e. the base tag;
+                   looked up on upstream when this clone has no such tag)
   --check         cargo check instead of cargo build: finds musl source errors
                    in minutes instead of at the end of a full build, and skips
                    the link and the static-binary check
@@ -118,11 +119,36 @@ GIT_DATE="$(git show -s --format=%ct HEAD)"
 if [ -z "$GIT_VERSION" ]; then
 	GIT_VERSION="$(git tag --points-at HEAD --list 'op-reth/v*' | sort -V | tail -n 1)"
 	[ -n "$GIT_VERSION" ] || GIT_VERSION="$(git describe --tags --abbrev=0 --match 'op-reth/v*' HEAD 2>/dev/null || true)"
+	# A clone of the fork alone has no op-reth/v* tags: the fork does not carry
+	# them, and fetching upstream tags pulls in all of upstream history. The base
+	# commit is already here, though, so list upstream tag names with ls-remote
+	# (no objects are downloaded), keep the ones whose commit is an ancestor of
+	# HEAD, and take the nearest. That tag is stored locally so later runs skip
+	# the network.
+	if [ -z "$GIT_VERSION" ]; then
+		UPSTREAM_URL="$(git remote get-url upstream 2>/dev/null || echo https://github.com/ethereum-optimism/optimism.git)"
+		echo "==> no op-reth/v* tag in this clone; looking one up on $UPSTREAM_URL" >&2
+		best="" best_dist="" peeled='^{}'
+		while read -r sha ref; do
+			# An annotated tag lists twice; the peeled line ("<tag>^{}") has the commit.
+			case "$ref" in refs/tags/op-reth/v*"$peeled") ;; *) continue ;; esac
+			git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || continue
+			dist="$(git rev-list --count "$sha..HEAD")"
+			if [ -z "$best_dist" ] || [ "$dist" -lt "$best_dist" ]; then
+				best="${ref%"$peeled"}" best_dist="$dist"
+			fi
+		done < <(git ls-remote --tags "$UPSTREAM_URL" 'op-reth/v*' || true)
+		if [ -n "$best" ]; then
+			GIT_VERSION="${best#refs/tags/}"
+			git fetch --quiet --no-tags "$UPSTREAM_URL" "$best:$best" 2>/dev/null || true
+			echo "==> base tag $GIT_VERSION ($best_dist commits below HEAD)" >&2
+		fi
+	fi
 	GIT_VERSION="${GIT_VERSION#op-reth/}"
 fi
 if [ -z "$GIT_VERSION" ]; then
-	echo "build-static-opreth: no op-reth/v* tag at or below HEAD; pass --git-version" >&2
-	echo "                     (or fetch tags: git fetch upstream --tags)" >&2
+	echo "build-static-opreth: no op-reth/v* tag at or below HEAD, here or upstream" >&2
+	echo "                     (a shallow clone lacks the base commit); pass --git-version" >&2
 	exit 1
 fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
