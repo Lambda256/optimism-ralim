@@ -15,7 +15,7 @@ diff -ruN --exclude=target a/Cargo.toml b/Cargo.toml
  name = "reth-tasks"
 -version.workspace = true
 +# Must equal the upstream crate version, or `[patch]` in rust/Cargo.toml is rejected.
-+version = "2.3.0"
++version = "2.6.0"
  edition.workspace = true
  rust-version.workspace = true
  license.workspace = true

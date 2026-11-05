@@ -10,7 +10,7 @@
 [package]
 name = "reth-db"
 # Must equal the upstream crate version, or `[patch]` in rust/Cargo.toml is rejected.
-version = "2.3.0"
+version = "2.6.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -30,6 +30,7 @@ reth-nippy-jar.workspace = true
 reth-tracing.workspace = true
 tracing.workspace = true
 reth-static-file-types.workspace = true
+reth-primitives-traits = { workspace = true, optional = true, features = ["quanta"] }
 
 # ethereum
 alloy-primitives.workspace = true
@@ -41,7 +42,6 @@ eyre = { workspace = true, optional = true }
 # metrics
 reth-metrics = { workspace = true, optional = true }
 metrics = { workspace = true, optional = true }
-quanta = { workspace = true, optional = true }
 
 # misc
 page_size = { workspace = true, optional = true }
@@ -83,7 +83,7 @@ mdbx = [
     "dep:reth-libmdbx",
     "dep:eyre",
     "dep:page_size",
-    "dep:quanta",
+    "dep:reth-primitives-traits",
     "reth-metrics",
     "dep:metrics",
     "dep:strum",

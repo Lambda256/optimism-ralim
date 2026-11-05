@@ -166,6 +166,18 @@ if ! patch -p1 -d "$DEST" --forward < "$PATCH"; then
 	exit 1
 fi
 
+# A hunk applied with fuzz leaves a .orig backup behind; it is not part of the crate.
+find "$DEST" -name '*.orig' -type f -delete
+
+# The patch replaces `version.workspace = true` with a literal, because the
+# inherited value lives in reth's workspace, not ours. That literal then goes
+# stale on every pin move, so follow the pinned reth workspace's version.
+RETH_VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\([^"]*\)".*/\1/p' "$TMP/reth/Cargo.toml" | head -1)"
+[ -n "$RETH_VERSION" ] || die "could not read [workspace.package] version from reth's Cargo.toml"
+sed -i.bak "/^# Must equal the upstream crate version/{n;s/^version = \".*\"/version = \"$RETH_VERSION\"/;}" "$DEST/Cargo.toml"
+rm -f "$DEST/Cargo.toml.bak"
+info "package version set to $RETH_VERSION (the pinned reth workspace version)"
+
 step "Next"
 info "cargo check -p $CRATE   # the vendored copy still builds"
 info "./ralim/check-patches.sh       # the [patch] is actually active"
