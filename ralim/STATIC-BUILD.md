@@ -116,6 +116,32 @@ checking before committing to a full build:
 ./ralim/build-static-opreth.sh             # once it is clean
 ```
 
+`--check` does not link, so it cannot catch a link failure. The one this build
+has hit so far showed up first on `op-reth/v2.8.0`, at the very end of a full
+build:
+
+```
+ld: .../libtikv_jemalloc_sys-*.rlib(jemalloc.pic.o): in function `posix_memalign':
+    jemalloc.c:2751: multiple definition of `posix_memalign';
+    .../self-contained/libc.a(posix_memalign.lo): first defined here
+```
+
+`tracing-logfmt` (a dependency of `reth-tracing`) declares `#[link(name = "c")]`,
+so rustc puts a `-lc` in the middle of the link line, ahead of jemalloc. In
+this build, jemalloc replaces the whole malloc family. `ld` scans archives once,
+in order, so at that early `-lc` musl's `libc.a` supplies `posix_memalign` and
+`aligned_alloc` to rocksdb, which references them earlier on the line. When
+jemalloc is linked later, it defines both a second time. Whether this happens
+depends on the order of crates on the link line, so it can appear or disappear on
+any tag bump. The dependency versions involved were the same on
+`op-reth/v2.3.3`, which linked. The script links through a small wrapper that
+keeps only the last bare `-lc`. That one, which std adds near the end, resolves
+every libc symbol still undefined before it, so the early one is redundant. A
+minimal crate that depends on `tracing-logfmt`, `tikv-jemallocator` (with
+`override_allocator_on_supported_platforms`) and a C function that calls
+`posix_memalign` reproduces the failure. With the wrapper it links, and
+`malloc`, `free`, `posix_memalign` and `aligned_alloc` all resolve to jemalloc.
+
 ## What the script does
 
 1. Reads the pinned toolchain channel out of `rust/rust-toolchain.toml`, so the

@@ -344,8 +344,41 @@ trap cleanup_container EXIT INT TERM
 		SYSROOT="${CROSS_SYSROOT:?builder image exports no CROSS_SYSROOT}"
 		TRIPLE_ENV="$(printf %s "$TRIPLE" | tr "a-z-" "A-Z_")"
 		TRIPLE_US="$(printf %s "$TRIPLE" | tr "-" "_")"
-		export "CARGO_TARGET_${TRIPLE_ENV}_LINKER=${PREFIX}gcc"
 		export "CC_${TRIPLE_US}=${PREFIX}gcc" "CXX_${TRIPLE_US}=${PREFIX}g++"
+
+		# The final link goes through a wrapper that keeps only the last bare -lc.
+		# tracing-logfmt (a dependency of reth-tracing) declares #[link(name = "c")],
+		# so rustc puts a -lc in the middle of the link line, ahead of jemalloc.
+		# ld scans archives once, in order: at that -lc, musl libc.a supplies
+		# posix_memalign and aligned_alloc to rocksdb, which references them
+		# earlier on the line. jemalloc, which replaces the whole malloc family in
+		# this build, then defines them a second time, and the link fails with
+		# "multiple definition of posix_memalign". Whether it fails depends on the
+		# order of crates on the link line, so it can appear on any tag bump.
+		# Dropping the early -lc is safe: the last one, which std adds near the end,
+		# resolves every libc symbol left undefined before it.
+		export MUSL_LINK_CC="${PREFIX}gcc"
+		cat >/tmp/musl-link <<-"LINK"
+		#!/usr/bin/env bash
+		set -euo pipefail
+		last=0 i=0
+		for a in "$@"; do
+			i=$((i + 1))
+			case "$a" in
+			-lc) last=$i ;;
+			@*) echo "musl-link: the linker arguments are in a response file ($a), so the -lc filter cannot apply" >&2; exit 1 ;;
+			esac
+		done
+		args=() i=0
+		for a in "$@"; do
+			i=$((i + 1))
+			if [ "$a" = -lc ] && [ "$i" -ne "$last" ]; then continue; fi
+			args+=("$a")
+		done
+		exec "$MUSL_LINK_CC" "${args[@]}"
+		LINK
+		chmod +x /tmp/musl-link
+		export "CARGO_TARGET_${TRIPLE_ENV}_LINKER=/tmp/musl-link"
 		export "AR_${TRIPLE_US}=${PREFIX}ar" "RANLIB_${TRIPLE_US}=${PREFIX}ranlib"
 		export "BINDGEN_EXTRA_CLANG_ARGS_${TRIPLE_US}=--sysroot=$SYSROOT"
 		echo "==> C/C++ $(${PREFIX}gcc -dumpfullversion) (${PREFIX}gcc), sysroot $SYSROOT"
