@@ -116,9 +116,9 @@ checking before committing to a full build:
 ./ralim/build-static-opreth.sh             # once it is clean
 ```
 
-`--check` does not link, so it cannot catch a link failure. The one this build
-has hit so far showed up first on `op-reth/v2.8.0`, at the very end of a full
-build:
+`--check` does not link, so it cannot catch a link failure. Both link failures
+this build has hit showed up first on `op-reth/v2.8.0`, at the very end of a
+full build. The first:
 
 ```
 ld: .../libtikv_jemalloc_sys-*.rlib(jemalloc.pic.o): in function `posix_memalign':
@@ -141,6 +141,30 @@ minimal crate that depends on `tracing-logfmt`, `tikv-jemallocator` (with
 `override_allocator_on_supported_platforms`) and a C function that calls
 `posix_memalign` reproduces the failure. With the wrapper it links, and
 `malloc`, `free`, `posix_memalign` and `aligned_alloc` all resolve to jemalloc.
+
+The second, once the first was fixed:
+
+```
+ld: .../libreth_mdbx_sys-*.rlib(...-mdbx.o): in function `scan4seq_resolver':
+    mdbx.c:(.text.scan4seq_resolver+0xe): undefined reference to `__cpu_indicator_init'
+    mdbx.c:(.text.scan4seq_resolver+0x15): undefined reference to `__cpu_model'
+```
+
+libmdbx picks an SSE2, AVX2 or AVX-512 page scan at runtime with
+`__builtin_cpu_supports`, but only when the compiler reports
+`__has_builtin(__builtin_cpu_supports)` (on musl, which has no `__GLIBC__`,
+there is no other path). GCC 10 and later report it. The builtin references
+`__cpu_model` and `__cpu_indicator_init`, which only `libgcc.a` defines. rustc
+links with `-nodefaultlibs`, and its `compiler_builtins` does not provide them.
+The cross-rs images before 2026-10-30 shipped GCC 9, which lacks
+`__has_builtin`, so libmdbx skipped the dispatch. The libmdbx version (0.13.12)
+is the same on `op-reth/v2.3.3`; the GCC 14 in the pinned image is what changed.
+The wrapper therefore also appends the cross gcc's `libgcc.a` ahead of the
+closing `crtend` objects. As an archive placed last, it only fills symbols that
+are still undefined, so it overrides nothing that `compiler_builtins` or musl
+already resolved. A C function that calls `__builtin_cpu_supports("avx2")`
+added to the same minimal crate reproduces the failure, and with the wrapper the
+crate links as `static-pie` and the check runs.
 
 ## What the script does
 

@@ -357,7 +357,21 @@ trap cleanup_container EXIT INT TERM
 		# order of crates on the link line, so it can appear on any tag bump.
 		# Dropping the early -lc is safe: the last one, which std adds near the end,
 		# resolves every libc symbol left undefined before it.
+		#
+		# The wrapper also appends the libgcc.a of the cross gcc, ahead of the closing crtend
+		# objects. GCC 10 and later report __has_builtin(__builtin_cpu_supports), so
+		# libmdbx compiles its runtime SSE2/AVX2/AVX-512 dispatch (scan4seq_resolver).
+		# That code references __cpu_model and __cpu_indicator_init, which only
+		# libgcc defines. rustc links with -nodefaultlibs and its compiler_builtins
+		# does not provide them, so the link fails with "undefined reference to
+		# __cpu_model". The cross-rs images before 2026-10-30 shipped GCC 9, which
+		# lacks __has_builtin, so libmdbx skipped the dispatch and nothing needed
+		# libgcc. Placed last, the archive only fills symbols still undefined, so it
+		# overrides nothing that compiler_builtins or musl already resolved.
 		export MUSL_LINK_CC="${PREFIX}gcc"
+		MUSL_LIBGCC="$(${PREFIX}gcc -print-libgcc-file-name)"
+		[ -f "$MUSL_LIBGCC" ] || { echo "no libgcc.a at $MUSL_LIBGCC" >&2; exit 1; }
+		export MUSL_LIBGCC
 		cat >/tmp/musl-link <<-"LINK"
 		#!/usr/bin/env bash
 		set -euo pipefail
@@ -369,12 +383,17 @@ trap cleanup_container EXIT INT TERM
 			@*) echo "musl-link: the linker arguments are in a response file ($a), so the -lc filter cannot apply" >&2; exit 1 ;;
 			esac
 		done
-		args=() i=0
+		args=() i=0 libgcc=0
 		for a in "$@"; do
 			i=$((i + 1))
 			if [ "$a" = -lc ] && [ "$i" -ne "$last" ]; then continue; fi
+			case "$a" in
+			*/crtend.o | */crtendS.o)
+				if [ "$libgcc" = 0 ]; then args+=("$MUSL_LIBGCC"); libgcc=1; fi ;;
+			esac
 			args+=("$a")
 		done
+		if [ "$libgcc" = 0 ]; then args+=("$MUSL_LIBGCC"); fi
 		exec "$MUSL_LINK_CC" "${args[@]}"
 		LINK
 		chmod +x /tmp/musl-link
