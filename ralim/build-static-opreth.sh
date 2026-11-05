@@ -47,6 +47,7 @@ JOBS=""
 REBUILD_IMAGE=0
 CLEAN=0
 CHECK=0
+GIT_VERSION=""
 
 usage() {
 	# The header comment block, up to the first non-comment line.
@@ -69,7 +70,10 @@ Options:
   --out PATH       where to write the finished binary
                    (default: ralim/dist/op-reth-<triple>)
   --jobs N         cargo build jobs (default: container default)
-  --check          cargo check instead of cargo build: finds musl source errors
+  --git-version V  version reported by `op-reth --version` and in the p2p
+                   client id (default: the op-reth/v* tag at HEAD, else the
+                   nearest op-reth/v* tag below it, i.e. the base tag)
+  --check         cargo check instead of cargo build: finds musl source errors
                    in minutes instead of at the end of a full build, and skips
                    the link and the static-binary check
   --rebuild-image  rebuild the builder image even if it already exists
@@ -92,6 +96,7 @@ while [ $# -gt 0 ]; do
 	--ca-cert) CA_CERT="$2"; shift 2 ;;
 	--out) OUT="$2"; shift 2 ;;
 	--jobs) JOBS="$2"; shift 2 ;;
+	--git-version) GIT_VERSION="$2"; shift 2 ;;
 	--check) CHECK=1; shift ;;
 	--rebuild-image) REBUILD_IMAGE=1; shift ;;
 	--clean) CLEAN=1; shift ;;
@@ -102,6 +107,28 @@ done
 
 cd "$(git rev-parse --show-toplevel)"
 ROOT="$PWD"
+
+# op-reth's --version and p2p client id come from the op-version crate, which
+# reads GIT_VERSION, GIT_COMMIT, GIT_DATE and BUILD_PROFILE with option_env! at
+# compile time. Upstream's DockerfileOp gets them as build args from
+# docker-bake.hcl; without them the binary reports "0.0.0-dev" and "unknown".
+# Resolve them here, on the host, and hand them to cargo in the container.
+GIT_COMMIT="$(git rev-parse HEAD)"
+GIT_DATE="$(git show -s --format=%ct HEAD)"
+if [ -z "$GIT_VERSION" ]; then
+	GIT_VERSION="$(git tag --points-at HEAD --list 'op-reth/v*' | sort -V | tail -n 1)"
+	[ -n "$GIT_VERSION" ] || GIT_VERSION="$(git describe --tags --abbrev=0 --match 'op-reth/v*' HEAD 2>/dev/null || true)"
+	GIT_VERSION="${GIT_VERSION#op-reth/}"
+fi
+if [ -z "$GIT_VERSION" ]; then
+	echo "build-static-opreth: no op-reth/v* tag at or below HEAD; pass --git-version" >&2
+	echo "                     (or fetch tags: git fetch upstream --tags)" >&2
+	exit 1
+fi
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+	echo "build-static-opreth: WARNING: the working tree has uncommitted changes, so the" >&2
+	echo "                     binary will not match commit ${GIT_COMMIT:0:10} exactly" >&2
+fi
 
 # cross-rs publishes only a moving `main` tag, and its contents change under it:
 # the image built on 2026-10-30 swapped musl-cross-make (/usr/local/bin/
@@ -217,6 +244,7 @@ OUT_DIR="$(cd "$(dirname "$OUT")" && pwd)"   # absolute: the engine needs it for
 OUT_NAME="$(basename "$OUT")"
 
 echo "==> engine=$ENGINE target=$TRIPLE toolchain=$CHANNEL profile=$PROFILE"
+echo "==> version=$GIT_VERSION commit=${GIT_COMMIT:0:10} date=$GIT_DATE"
 
 # ---------------------------------------------------------------------------
 # Builder image: cross-rs's musl toolchain image + the workspace's pinned Rust.
@@ -302,6 +330,10 @@ RUN_ARGS=(
 	-e "HOST_GID=$(id -g)"
 	-e "OUT_NAME=$OUT_NAME"
 	-e "CHECK=$CHECK"
+	-e "GIT_VERSION=$GIT_VERSION"
+	-e "GIT_COMMIT=$GIT_COMMIT"
+	-e "GIT_DATE=$GIT_DATE"
+	-e "BUILD_PROFILE=$PROFILE"
 )
 if [ -n "$JOBS" ]; then RUN_ARGS+=(-e "CARGO_BUILD_JOBS=$JOBS"); fi
 # jemalloc bakes in the page size; aarch64 kernels may use 64K pages and a
