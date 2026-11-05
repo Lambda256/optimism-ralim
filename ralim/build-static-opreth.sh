@@ -23,8 +23,8 @@
 #      musl-built libstdc++ — which Debian/Ubuntu's `musl-tools` does not ship.
 #
 # cross-rs's musl image satisfies both: Ubuntu userland (so build scripts are
-# dynamic and bindgen works) plus a full musl-cross toolchain including
-# x86_64-linux-musl-g++ and libstdc++.a. This script adds the workspace's pinned
+# dynamic and bindgen works) plus a full musl cross toolchain including g++ and
+# a musl-built libstdc++.a. This script adds the workspace's pinned
 # Rust toolchain to it and drives plain cargo, so the only thing the build host
 # needs is docker or podman.
 #
@@ -103,9 +103,17 @@ done
 cd "$(git rev-parse --show-toplevel)"
 ROOT="$PWD"
 
+# cross-rs publishes only a moving `main` tag, and its contents change under it:
+# the image built on 2026-10-30 swapped musl-cross-make (/usr/local/bin/
+# x86_64-linux-musl-*) for crosstool-ng (/x-tools/<triple>/bin/<triple>-*).
+# Pin by digest so that kind of change arrives as a deliberate bump rather than
+# a broken build. To bump, take the digest from
+#   docker buildx imagetools inspect ghcr.io/cross-rs/<triple>:main
+# — nothing else has to change as long as the image keeps exporting
+# CROSS_TOOLCHAIN_PREFIX and CROSS_SYSROOT, which is what the build reads.
 case "$TRIPLE" in
-x86_64-unknown-linux-musl) MUSL_PREFIX="x86_64-linux-musl" ;;
-aarch64-unknown-linux-musl) MUSL_PREFIX="aarch64-linux-musl" ;;
+x86_64-unknown-linux-musl) CROSS_DIGEST="sha256:33dc93e5cbd980965d76f1c60dbae655ae13dfe068bebbf48b1d38cfbc97120d" ;;
+aarch64-unknown-linux-musl) CROSS_DIGEST="sha256:183f923c24aaf6220d0107a26a737cdec7c18dcf04c571b2c52fe49ed9f6045e" ;;
 *)
 	echo "build-static-opreth: unsupported --target $TRIPLE" >&2
 	echo "                     (x86_64-unknown-linux-musl or aarch64-unknown-linux-musl)" >&2
@@ -200,7 +208,9 @@ if [ -z "$CHANNEL" ]; then
 	exit 1
 fi
 
-IMAGE="opreth-musl-builder:$CHANNEL-$TRIPLE"
+CROSS_IMAGE="ghcr.io/cross-rs/$TRIPLE@$CROSS_DIGEST"
+# The digest is in the tag so that bumping the pin rebuilds the image by itself.
+IMAGE="opreth-musl-builder:$CHANNEL-$TRIPLE-${CROSS_DIGEST:7:12}"
 [ -n "$OUT" ] || OUT="$ROOT/ralim/dist/op-reth-$TRIPLE"
 mkdir -p "$(dirname "$OUT")"
 OUT_DIR="$(cd "$(dirname "$OUT")" && pwd)"   # absolute: the engine needs it for -v
@@ -219,6 +229,7 @@ if [ "$REBUILD_IMAGE" = 1 ] || ! "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&
 	cat >"$CTX/Dockerfile" <<'DOCKERFILE'
 ARG CHANNEL=1
 ARG TRIPLE=x86_64-unknown-linux-musl
+ARG CROSS_IMAGE
 
 # The pinned toolchain, with the musl target's std, from the official image —
 # cheaper and more predictable than running rustup.sh in the builder.
@@ -231,18 +242,21 @@ RUN rustup target add "$TRIPLE" && rustup component add rustfmt
 # cross-rs's image carries the musl-cross toolchain (gcc *and* g++, with a
 # musl-built libstdc++.a that librocksdb-sys needs) on an Ubuntu userland, so
 # build scripts are dynamically linked and bindgen can dlopen libclang.
-FROM ghcr.io/cross-rs/${TRIPLE}:main
+FROM ${CROSS_IMAGE}
 COPY ca.pem /tmp/ca.pem
 RUN if [ -s /tmp/ca.pem ]; then cat /tmp/ca.pem >> /etc/ssl/certs/ca-certificates.crt; fi
 COPY --from=toolchain /usr/local/rustup /usr/local/rustup
 COPY --from=toolchain /usr/local/cargo /usr/local/cargo
 ENV RUSTUP_HOME=/usr/local/rustup \
     PATH=/usr/local/cargo/bin:$PATH
-RUN git --version && cargo --version && ls /usr/local/bin/*-linux-musl-g++
+RUN git --version && cargo --version \
+ && "${CROSS_TOOLCHAIN_PREFIX:?the cross-rs image no longer exports CROSS_TOOLCHAIN_PREFIX}g++" --version \
+ && test -d "${CROSS_SYSROOT:?the cross-rs image no longer exports CROSS_SYSROOT}"
 DOCKERFILE
 	echo "==> building $IMAGE"
 	"$ENGINE" build --platform linux/amd64 \
 		--build-arg "CHANNEL=$CHANNEL" --build-arg "TRIPLE=$TRIPLE" \
+		--build-arg "CROSS_IMAGE=$CROSS_IMAGE" \
 		-t "$IMAGE" "$CTX"
 	rm -rf "$CTX"
 	trap - EXIT
@@ -259,12 +273,6 @@ if [ "$NO_JEMALLOC" = 1 ]; then
 elif [ -n "$FEATURES" ]; then
 	FEATURE_ARGS+=(--features "$FEATURES")
 fi
-
-# cargo's linker override wants the triple SHOUTED; the cc crate and bindgen want
-# it lowercased with underscores.
-TRIPLE_ENV="$(printf '%s' "$TRIPLE" | tr 'a-z-' 'A-Z_')"
-TRIPLE_US="$(printf '%s' "$TRIPLE" | tr '-' '_')"
-SYSROOT="/usr/local/$MUSL_PREFIX"
 
 # Build state lives in engine-managed volumes, not on the bind mount. Three
 # reasons, in order of how badly each bites:
@@ -290,15 +298,6 @@ RUN_ARGS=(
 	-e CARGO_TARGET_DIR=/build/target
 	-e CARGO_NET_RETRY=5
 	-e CARGO_TERM_COLOR=always
-	# Point every stage of the target build at the musl-cross toolchain: rustc's
-	# final link, the cc crate's C and C++ compiles, and bindgen's header parse.
-	-e "CARGO_TARGET_${TRIPLE_ENV}_LINKER=$MUSL_PREFIX-gcc"
-	-e "CC_${TRIPLE_US}=$MUSL_PREFIX-gcc"
-	-e "CXX_${TRIPLE_US}=$MUSL_PREFIX-g++"
-	-e "AR_${TRIPLE_US}=$MUSL_PREFIX-ar"
-	-e "RANLIB_${TRIPLE_US}=$MUSL_PREFIX-ranlib"
-	-e "BINDGEN_EXTRA_CLANG_ARGS_${TRIPLE_US}=--sysroot=$SYSROOT"
-	-e "BINDGEN_EXTRA_CLANG_ARGS_${TRIPLE}=--sysroot=$SYSROOT"
 	-e "HOST_UID=$(id -u)"
 	-e "HOST_GID=$(id -g)"
 	-e "OUT_NAME=$OUT_NAME"
@@ -333,6 +332,23 @@ trap cleanup_container EXIT INT TERM
 		export RUSTUP_TOOLCHAIN
 		[ -n "$RUSTUP_TOOLCHAIN" ] || { echo "no toolchain in the builder image" >&2; exit 1; }
 		echo "==> toolchain $RUSTUP_TOOLCHAIN, host $(rustc -vV | sed -n "s/^host: //p")"
+
+		# Point every stage of the target build at the musl toolchain in the image:
+		# the final link by rustc, the C and C++ compiles by the cc crate, and the
+		# header parse by bindgen. These have to agree, or one of the C dependencies
+		# quietly builds against the wrong libc. The names come from the CROSS_*
+		# variables the image exports, because its layout is for cross-rs to change.
+		# The linker override wants the triple SHOUTED; cc and bindgen want it
+		# lowercased with underscores.
+		PREFIX="${CROSS_TOOLCHAIN_PREFIX:?builder image exports no CROSS_TOOLCHAIN_PREFIX}"
+		SYSROOT="${CROSS_SYSROOT:?builder image exports no CROSS_SYSROOT}"
+		TRIPLE_ENV="$(printf %s "$TRIPLE" | tr "a-z-" "A-Z_")"
+		TRIPLE_US="$(printf %s "$TRIPLE" | tr "-" "_")"
+		export "CARGO_TARGET_${TRIPLE_ENV}_LINKER=${PREFIX}gcc"
+		export "CC_${TRIPLE_US}=${PREFIX}gcc" "CXX_${TRIPLE_US}=${PREFIX}g++"
+		export "AR_${TRIPLE_US}=${PREFIX}ar" "RANLIB_${TRIPLE_US}=${PREFIX}ranlib"
+		export "BINDGEN_EXTRA_CLANG_ARGS_${TRIPLE_US}=--sysroot=$SYSROOT"
+		echo "==> C/C++ $(${PREFIX}gcc -dumpfullversion) (${PREFIX}gcc), sysroot $SYSROOT"
 
 		if [ "$CHECK" = 1 ]; then
 			cargo check --locked --bin op-reth \

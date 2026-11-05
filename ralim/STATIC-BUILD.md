@@ -62,11 +62,22 @@ Error: No matching Packages to list
 ```
 
 What satisfies both constraints at once is cross-rs's musl image,
-`ghcr.io/cross-rs/x86_64-unknown-linux-musl:main`: an Ubuntu 24.04 userland (so
-build scripts are dynamically linked and bindgen works) carrying a full
-musl-cross toolchain — `x86_64-linux-musl-gcc`, `-g++`, and
-`/usr/local/x86_64-linux-musl/lib/libstdc++.a` — plus the `libclang.so` bindgen
-needs to load. The script layers the workspace's pinned Rust toolchain onto it
+`ghcr.io/cross-rs/x86_64-unknown-linux-musl`: an Ubuntu 24.04 userland (so
+build scripts are dynamically linked and bindgen works) carrying a full musl
+cross toolchain — `x86_64-unknown-linux-musl-gcc`, `-g++`, and a musl-built
+`libstdc++.a` under `/x-tools/x86_64-unknown-linux-musl/` — plus the
+`libclang.so` bindgen needs to load.
+
+cross-rs publishes only a moving `main` tag, and the toolchain layout has
+changed under it. The image built on 2026-10-30 replaced musl-cross-make
+(`/usr/local/bin/x86_64-linux-musl-*`) with crosstool-ng
+(`/x-tools/<triple>/bin/<triple>-*`), and a script that hardcoded the old names
+stopped building. So the script pins each image by digest, and it reads the
+compiler prefix and sysroot from the `CROSS_TOOLCHAIN_PREFIX` and
+`CROSS_SYSROOT` variables the image exports. To move to a newer image, replace
+the digest in the script with the one from
+`docker buildx imagetools inspect ghcr.io/cross-rs/<triple>:main`. The digest is
+part of the builder image tag, so the next run rebuilds the builder by itself. The script layers the workspace's pinned Rust toolchain onto it
 and drives plain `cargo`, so `cross` itself is not required on the host.
 
 One thing op-reth does *not* drag in, which helps: no OpenSSL. Nothing in
@@ -109,9 +120,9 @@ checking before committing to a full build:
 
 1. Reads the pinned toolchain channel out of `rust/rust-toolchain.toml`, so the
    builder never drifts from what the workspace expects.
-2. Builds `opreth-musl-builder:<channel>-<triple>`: the pinned toolchain (plus
-   the musl target's `std`) from `rust:<channel>-bookworm`, copied onto
-   cross-rs's musl image. The context is a scratch directory, so none of the repo
+2. Builds `opreth-musl-builder:<channel>-<triple>-<digest>`: the pinned
+   toolchain (plus the musl target's `std`) from `rust:<channel>-bookworm`,
+   copied onto the pinned cross-rs musl image. The context is a scratch directory, so none of the repo
    is uploaded to the daemon.
 3. Runs `cargo build --locked --bin op-reth --target <triple>` in that image with
    the repo mounted at `/src`, and with `CARGO_TARGET_*_LINKER`, `CC_*`, `CXX_*`,
