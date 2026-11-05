@@ -66,7 +66,8 @@ git push origin develop:develop
 
 base_sha="$(git merge-base ralim upstream/develop 2>/dev/null || true)"
 if [ -n "$base_sha" ]; then
-  base_tag="$(git describe --tags --exact-match "$base_sha" 2>/dev/null || echo "$(git rev-parse --short "$base_sha") (untagged)")"
+  # Several component tags share a commit; name the op-reth release.
+  base_tag="$(git describe --tags --exact-match --match 'op-reth/v[0-9]*' --exclude '*-rc*' "$base_sha" 2>/dev/null || echo "$(git rev-parse --short "$base_sha") (untagged)")"
   behind="$(git rev-list --count "$base_sha..upstream/develop")"
   echo
   echo "develop is in sync. ralim is based on $base_tag, $behind commit(s) behind develop."

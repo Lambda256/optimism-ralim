@@ -106,7 +106,9 @@ if [ -n "$FROM_TAG" ]; then
 else
 	OLD_SHA="$(git merge-base "$PATCH_BRANCH" "$UPSTREAM/$MIRROR_BRANCH")" \
 		|| die "cannot derive the current base; pass it explicitly with --from <tag>"
-	FROM_TAG="$(git describe --tags --exact-match "$OLD_SHA" 2>/dev/null || echo "$(git rev-parse --short "$OLD_SHA") (untagged)")"
+	# One commit carries a tag per component (op-node/, kona-node/, ...); name the
+	# op-reth one, and the final release over its -rc tags.
+	FROM_TAG="$(git describe --tags --exact-match --match "${TAG_PREFIX}v[0-9]*" --exclude "*-rc*" "$OLD_SHA" 2>/dev/null || echo "$(git rev-parse --short "$OLD_SHA") (untagged)")"
 fi
 
 [ "$OLD_SHA" != "$NEW_SHA" ] || die "$PATCH_BRANCH is already based on $NEW_TAG - nothing to do"

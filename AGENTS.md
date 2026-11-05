@@ -1,7 +1,7 @@
 # Optimism Monorepo
 
 > **This is Lambda256's `optimism-ralim` fork, not upstream.** The default branch
-> is `ralim`: an upstream release tag (currently `op-reth/v2.3.3`) plus Lambda256
+> is `ralim`: an upstream release tag (currently `op-reth/v2.8.0`) plus Lambda256
 > patches, moved forward only by rebasing onto a newer tag — never by merging
 > `develop`, which is a read-only mirror of `upstream/develop`. Never push to or
 > open a pull request against `ethereum-optimism/optimism`; every PR targets

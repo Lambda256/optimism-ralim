@@ -52,7 +52,7 @@ if grep -q "was not used in the crate graph" /tmp/ralim-patch-check.err; then
 	    The patch key must match the pinned dependency's source URL exactly.
 	    Compare the [patch."<url>"] header against the reth-* entries in
 	    [workspace.dependencies] — a base-tag change can move that URL (for
-	    example paradigmxyz/reth -> op-rs/reth).
+	    example paradigmxyz/reth -> ethereum-optimism/reth).
 	MSG
 	exit 1
 fi

@@ -12,16 +12,17 @@ download rate limiting), not to contribute back upstream.
 | `ralim`   | **Default branch.** A *tag-based patch branch*: an upstream release tag plus Lambda256 commits on top. Moved forward only by **rebasing onto a newer tag** — never by merging `develop`.       |
 | `develop` | **Pristine upstream mirror.** Only ever fast-forwarded from `upstream/develop`. Never commit to it, never merge `ralim` into it. It exists so tags and upstream history are available locally. |
 
-**Current base: `op-reth/v2.3.3`.** Never stored in a config file — it is derived
+**Current base: `op-reth/v2.8.0`.** Never stored in a config file — it is derived
 from the repo, since the patch branch forks off upstream history at exactly its
 base commit:
 
 ```bash
-git describe --tags --exact-match "$(git merge-base ralim upstream/develop)"
+git describe --tags --exact-match --match 'op-reth/v[0-9]*' --exclude '*-rc*' \
+    "$(git merge-base ralim upstream/develop)"
 ```
 
 ```text
-   op-reth/v2.3.3 ── ralim patches ──▶ ralim (default)   ← rebase-new-tag.sh moves this
+   op-reth/v2.8.0 ── ralim patches ──▶ ralim (default)   ← rebase-new-tag.sh moves this
         │
 upstream/develop ──fast-forward──▶ develop (mirror)
 ```
@@ -49,7 +50,7 @@ to be there:
 | `rust/Cargo.toml`                               | Workspace members, the dependency entries the vendored crates' manifests expect, and the two `[patch]` entries (rate limiter, musl fix). |
 | `rust/rustfmt.toml`                             | `ignore = ["ralim/vendor"]`, so our formatter leaves the vendored upstream crates byte-identical.                                        |
 | `rust/op-reth/crates/node/src/args.rs`          | The `--rollup.download-rate-limit-mbps` flag on `RollupArgs`, which is where op-reth's CLI is defined.                                   |
-| `rust/op-reth/crates/node/src/proof_history.rs` | Installs the limiter in `launch_node`, before the node builds its pipeline.                                                              |
+| `rust/op-reth/crates/node/src/node.rs`          | Installs the limiter in `launch_node`, before the node builds its pipeline.                                                              |
 | `rust/op-reth/crates/node/Cargo.toml`           | The dependency for the two files above.                                                                                                  |
 
 ## Moving to a new tag
@@ -220,7 +221,8 @@ downloaders itself and exposes no hook. That change is kept as small as possible
 pinned reth source URL, cargo does not error. It prints `Patch ... was not used
 in the crate graph` and builds against the unpatched upstream crate, and the rate
 limiter silently disappears. A base-tag change can do exactly that — the URL is
-`paradigmxyz/reth` at `op-reth/v2.3.3` but `op-rs/reth` on `develop`. So:
+`paradigmxyz/reth` at `op-reth/v2.3.3` but `ethereum-optimism/reth` from
+`op-reth/v2.8.0` on, and the move went through exactly that way. So:
 
 ```bash
 ./ralim/check-patches.sh     # asserts the patch is live in the crate graph

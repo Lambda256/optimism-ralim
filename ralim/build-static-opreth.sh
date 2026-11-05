@@ -161,6 +161,39 @@ if [ ! -f rust/op-reth/crates/chainspec/res/superchain-configs.tar ] &&
 	exit 1
 fi
 
+# The archive is gitignored, so a clone that built an older tag still holds that
+# tag's copy, and build.rs rejects it against the new .sha256 — but only once the
+# container is well into the build. It is generated, so drop it here and let
+# build.rs regenerate it from the submodule.
+SC_TAR=rust/op-reth/crates/chainspec/res/superchain-configs.tar
+if [ -f "$SC_TAR" ]; then
+	want_sha="$(awk '{ print $1; exit }' "$SC_TAR.sha256")"
+	if command -v sha256sum >/dev/null 2>&1; then
+		have_sha="$(sha256sum "$SC_TAR" | awk '{ print $1 }')"
+	else
+		have_sha="$(shasum -a 256 "$SC_TAR" | awk '{ print $1 }')"
+	fi
+	if [ "$have_sha" != "$want_sha" ]; then
+		if [ ! -f superchain-registry/chainList.json ]; then
+			echo "build-static-opreth: $SC_TAR is stale (left over from another tag)" >&2
+			echo "                     and the superchain-registry submodule is missing." >&2
+			echo "                     Run: git submodule update --init --depth 1 -- superchain-registry" >&2
+			exit 1
+		fi
+		echo "==> $SC_TAR is from another tag; removing it so build.rs regenerates it"
+		rm -f "$SC_TAR"
+	fi
+fi
+
+# `git pull` does not move submodules, so after a tag bump the checkout can sit
+# at the old commit and regenerate an archive that fails the same hash check.
+# `+` in `git submodule status` means checked out at something other than the pin.
+if [ ! -f "$SC_TAR" ] && git submodule status -- superchain-registry 2>/dev/null | grep -q '^+'; then
+	echo "build-static-opreth: the superchain-registry submodule is not at the commit this tag pins." >&2
+	echo "                     Run: git submodule update --init --depth 1 -- superchain-registry" >&2
+	exit 1
+fi
+
 CHANNEL="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust/rust-toolchain.toml | head -1)"
 if [ -z "$CHANNEL" ]; then
 	echo "build-static-opreth: could not read the toolchain channel from rust/rust-toolchain.toml" >&2
