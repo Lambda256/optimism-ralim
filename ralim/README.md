@@ -52,6 +52,7 @@ to be there:
 | `rust/op-reth/crates/node/src/args.rs`          | The `--rollup.download-rate-limit-mbps` flag on `RollupArgs`, which is where op-reth's CLI is defined.                                   |
 | `rust/op-reth/crates/node/src/node.rs`          | Installs the limiter in `launch_node`, before the node builds its pipeline.                                                              |
 | `rust/op-reth/crates/node/Cargo.toml`           | The dependency for the two files above.                                                                                                  |
+| `go.mod`, `go.sum`                              | Security fix to upstream #24425's versions (`klauspost/compress` v1.20.5, `pion/dtls/v3` v3.1.14). On a tag-bump conflict drop it.       |
 
 ## Moving to a new tag
 
